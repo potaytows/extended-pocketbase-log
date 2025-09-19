@@ -114,6 +114,16 @@
                     <i class="ri-line-chart-line" />
                 </a>
                 <a
+                    href="/external-logs"
+                    class="menu-item"
+                    aria-label="External Logs"
+                    use:link
+                    use:active={{ path: "/external-logs/?.*", className: "current-route" }}
+                    use:tooltip={{ text: "External API Logs", position: "right" }}
+                >
+                    <i class="ri-links-line" />
+                </a>
+                <a
                     href="/settings"
                     class="menu-item"
                     aria-label="Settings"
