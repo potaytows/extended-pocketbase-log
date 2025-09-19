@@ -307,6 +307,77 @@ func main() {
 	// 	},
 	// })
 
+	// Hook for COLLECTION CREATE operations
+	app.OnCollectionCreateRequest().Bind(&hook.Handler[*core.CollectionRequestEvent]{
+		Func: func(e *core.CollectionRequestEvent) error {
+			requestInfo, _ := e.RequestInfo()
+
+			// Execute the actual create operation
+			err := e.Next()
+
+			// Determine status and error
+			status := 201
+			errorMsg := ""
+			if err != nil {
+				status = 400
+				errorMsg = err.Error()
+			}
+
+			// Send activity log for collection creation
+			sendActivityLog("CREATE_COLLECTION", e.Collection.Id, e.Collection.Name, requestInfo, status, errorMsg)
+
+			return err
+		},
+	})
+
+	// Hook for COLLECTION UPDATE operations
+	app.OnCollectionUpdateRequest().Bind(&hook.Handler[*core.CollectionRequestEvent]{
+		Func: func(e *core.CollectionRequestEvent) error {
+			requestInfo, _ := e.RequestInfo()
+
+			// Execute the actual update operation
+			err := e.Next()
+
+			// Determine status and error
+			status := 200
+			errorMsg := ""
+			if err != nil {
+				status = 400
+				errorMsg = err.Error()
+			}
+
+			// Send activity log for collection update
+			sendActivityLog("UPDATE_COLLECTION", e.Collection.Id, e.Collection.Name, requestInfo, status, errorMsg)
+
+			return err
+		},
+	})
+
+	// Hook for COLLECTION DELETE operations
+	app.OnCollectionDeleteRequest().Bind(&hook.Handler[*core.CollectionRequestEvent]{
+		Func: func(e *core.CollectionRequestEvent) error {
+			requestInfo, _ := e.RequestInfo()
+			collectionId := e.Collection.Id
+			collectionName := e.Collection.Name
+
+			// Execute the actual delete operation
+			err := e.Next()
+
+			// Determine status and error
+			status := 204
+			errorMsg := ""
+			if err != nil {
+				status = 400
+				errorMsg = err.Error()
+			}
+
+			// Send activity log for collection deletion
+			sendActivityLog("DELETE_COLLECTION", collectionId, collectionName, requestInfo, status, errorMsg)
+
+			return err
+		},
+	})
+
 	// External logs proxy endpoint
 	app.OnServe().Bind(&hook.Handler[*core.ServeEvent]{
 		Func: func(e *core.ServeEvent) error {

@@ -104,7 +104,7 @@ class ExternalApiClient {
      */
     mapLogLevel(externalLevel) {
         const levelMap = {
-            'DEBUG': 0,
+            'DEBUG': -4,
             'INFO': 0,
             'WARN': 4,
             'ERROR': 8

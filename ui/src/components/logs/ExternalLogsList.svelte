@@ -41,7 +41,8 @@
     // Load all levels on mount if no specific level is set
     onMount(() => {
         console.log("ExternalLogsList mounted with level:", level);
-        // Initial load is handled by the reactive statement below
+        // Ensure initial load happens
+        load(1);
     });
 
     export async function load(page = 1) {
@@ -456,7 +457,7 @@
                                     class="btn btn-hint btn-expanded m-t-sm"
                                     on:click={() => (filter = "")}
                                 >
-                                    <span class="txt">Clear filters</span>
+                                    <span class="txt">Clear filter</span>
                                 </button>
                             {/if}
                         </td>
