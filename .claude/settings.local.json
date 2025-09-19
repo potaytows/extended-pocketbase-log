@@ -9,7 +9,9 @@
       "Bash(cmd.exe:*)",
       "Bash(powershell:*)",
       "Bash(python:*)",
-      "Bash(go build:*)"
+      "Bash(go build:*)",
+      "Bash(git remote set-url:*)",
+      "Bash(git add:*)"
     ],
     "deny": [],
     "ask": []
