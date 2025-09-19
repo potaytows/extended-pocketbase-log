@@ -15,13 +15,17 @@ class ExternalApiClient {
      * @param {Object} options - Additional options
      * @returns {Promise<Object>} API response
      */
-    async getActivityLogs(page = 1, pageSize = 20, level = "DEBUG", options = {}) {
+    async getActivityLogs(page = 1, pageSize = 20, level = "", options = {}) {
         const params = new URLSearchParams({
             page: page.toString(),
             pageSize: pageSize.toString(),
-            level,
             ...options
         });
+
+        // Only add level parameter if it's provided
+        if (level) {
+            params.append('level', level);
+        }
 
         const url = `${this.baseUrl}/api/external-logs?${params}`;
 

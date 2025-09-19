@@ -5,13 +5,13 @@
     import LogLevel from "@/components/logs/LogLevel.svelte";
     import ExternalApiClient from "@/utils/ExternalApiClient";
     import CommonHelper from "@/utils/CommonHelper";
-    import { createEventDispatcher } from "svelte";
+    import { createEventDispatcher, onMount } from "svelte";
     import { fly } from "svelte/transition";
 
     const dispatch = createEventDispatcher();
 
     export let filter = "";
-    export let level = "DEBUG";
+    export let level = "";  // Empty string means show all levels (default)
     export let sort = "-id";
 
     let logs = [];
@@ -37,6 +37,12 @@
     $: totalBulkSelected = Object.keys(bulkSelected).length;
 
     $: areAllLogsSelected = logs.length && totalBulkSelected === logs.length;
+
+    // Load all levels on mount if no specific level is set
+    onMount(() => {
+        console.log("ExternalLogsList mounted with level:", level);
+        // Initial load is handled by the reactive statement below
+    });
 
     export async function load(page = 1) {
         console.log('ExternalLogsList: Starting load, page:', page, 'level:', level);
@@ -172,24 +178,78 @@
             return keys;
         }
 
-        if (log.data.type === "external_request") {
-            const requestKeys = ["status", "execTime", "method", "url", "userIp"];
-            for (let key of requestKeys) {
-                if (typeof log.data[key] !== "undefined" && log.data[key] !== null) {
-                    keys.push({ key });
-                }
-            }
-
-            if (log.data.referer && !log.data.referer.includes(window.location.host)) {
-                keys.push({ key: "referer" });
-            }
+        // Add user information if available
+        if (log.data.meta?.userEmail) {
+            keys.push({
+                key: "user",
+                value: log.data.meta.userEmail,
+                icon: "ri-user-line",
+                label: "label-info"
+            });
         }
 
+        // Add action/method with better formatting
+        if (log.data.method) {
+            const actionLabels = {
+                "CREATE": { label: "label-success", icon: "ri-add-circle-line" },
+                "READ": { label: "label-info", icon: "ri-eye-line" },
+                "UPDATE": { label: "label-warning", icon: "ri-edit-line" },
+                "DELETE": { label: "label-danger", icon: "ri-delete-bin-line" },
+                "LIST": { label: "label-secondary", icon: "ri-list-check" }
+            };
+            const actionInfo = actionLabels[log.data.method] || { label: "", icon: "ri-information-line" };
+            keys.push({
+                key: "action",
+                value: log.data.method,
+                icon: actionInfo.icon,
+                label: actionInfo.label
+            });
+        }
+
+        // Add collection info
+        if (log.data.meta?.collection) {
+            keys.push({
+                key: "collection",
+                value: log.data.meta.collection,
+                icon: "ri-folder-line"
+            });
+        }
+
+        // Add status with color coding
+        if (log.data.status) {
+            const statusLabel = log.data.status >= 400 ? "label-danger" :
+                               log.data.status >= 300 ? "label-warning" : "label-success";
+            keys.push({
+                key: "status",
+                value: log.data.status,
+                label: statusLabel
+            });
+        }
+
+        // Add execution time if available
+        if (log.data.execTime) {
+            keys.push({
+                key: "time",
+                value: log.data.execTime + "ms",
+                icon: "ri-timer-line"
+            });
+        }
+
+        // Add IP address if available
+        if (log.data.userIp) {
+            keys.push({
+                key: "IP",
+                value: log.data.userIp,
+                icon: "ri-global-line"
+            });
+        }
+
+        // Add error information
         if (log.data.errorCode) {
-            keys.push({ key: "errorCode", label: "label-danger" });
+            keys.push({ key: "errorCode", value: log.data.errorCode, label: "label-danger" });
         }
         if (log.data.errorDetail) {
-            keys.push({ key: "errorDetail", label: "label-warning" });
+            keys.push({ key: "error", value: log.data.errorDetail, label: "label-danger" });
         }
 
         return keys;
@@ -224,17 +284,24 @@
                     </div>
                 </SortHeader>
 
-                <SortHeader disable class="col-type-text col-field-message" name="message" bind:sort>
+                <SortHeader disable class="col-type-text col-field-user" name="user" bind:sort>
                     <div class="col-header-content">
-                        <i class="ri-file-list-2-line" />
-                        <span class="txt">message</span>
+                        <i class="ri-user-line" />
+                        <span class="txt">User</span>
                     </div>
                 </SortHeader>
 
-                <SortHeader disable class="col-type-text col-field-url" name="url" bind:sort>
+                <SortHeader disable class="col-type-text col-field-action" name="action" bind:sort>
                     <div class="col-header-content">
-                        <i class="ri-links-line" />
-                        <span class="txt">URL</span>
+                        <i class="ri-tools-line" />
+                        <span class="txt">Action</span>
+                    </div>
+                </SortHeader>
+
+                <SortHeader disable class="col-type-text col-field-details" name="details" bind:sort>
+                    <div class="col-header-content">
+                        <i class="ri-information-line" />
+                        <span class="txt">Details</span>
                     </div>
                 </SortHeader>
 
@@ -252,6 +319,13 @@
             {#each logs as log (log.id)}
                 {@const isExternalRequest = log.data?.type === "external_request"}
                 {@const previewKeys = getLogPreviewKeys(log)}
+                {@const actionInfo = {
+                    "CREATE": { color: "txt-success", icon: "ri-add-circle-fill", text: "Created" },
+                    "READ": { color: "txt-info", icon: "ri-eye-fill", text: "Viewed" },
+                    "UPDATE": { color: "txt-warning", icon: "ri-edit-fill", text: "Updated" },
+                    "DELETE": { color: "txt-danger", icon: "ri-delete-bin-fill", text: "Deleted" },
+                    "LIST": { color: "txt-hint", icon: "ri-list-check", text: "Listed" }
+                }[log.data?.method] || { color: "txt-hint", icon: "ri-information-fill", text: log.data?.method || "Unknown" }}
                 <tr
                     tabindex="0"
                     class="row-handle"
@@ -279,35 +353,82 @@
                         <LogLevel level={log.level} />
                     </td>
 
-                    <td class="col-type-text col-field-message">
-                        <div class="flex flex-gap-10">
-                            <span class="txt-ellipsis">{log.message}</span>
+                    <td class="col-type-text col-field-user">
+                        {#if log.data?.meta?.userEmail}
+                            <div class="flex align-items-center flex-gap-5">
+                                <i class="ri-user-fill txt-hint" />
+                                <span class="txt-ellipsis">{log.data.meta.userEmail}</span>
+                            </div>
+                            {#if log.data.meta.username}
+                                <div class="txt-hint txt-sm">@{log.data.meta.username}</div>
+                            {/if}
+                        {:else}
+                            <span class="txt-hint">Guest/System</span>
+                        {/if}
+                    </td>
+
+                    <td class="col-type-text col-field-action">
+                        <div class="flex align-items-center flex-gap-5 {actionInfo.color}">
+                            <i class="{actionInfo.icon}" />
+                            <span class="txt-bold">{actionInfo.text}</span>
                         </div>
-                        {#if previewKeys.length}
-                            <div class="flex flex-wrap flex-gap-10 m-t-10">
-                                {#each previewKeys as keyItem}
-                                    <span class="label label-sm {keyItem.label || ''}">
-                                        {#if isExternalRequest && keyItem.key === "execTime"}
-                                            {keyItem.key}: {log.data[keyItem.key]}ms
-                                        {:else if isExternalRequest && keyItem.key === "status"}
-                                            {keyItem.key}: {log.data[keyItem.key]}
-                                        {:else}
-                                            {keyItem.key}: {CommonHelper.stringifyValue(
-                                                log.data[keyItem.key],
-                                                "N/A",
-                                                80,
-                                            )}
-                                        {/if}
-                                    </span>
-                                {/each}
+
+                        {#if log.data?.meta?.collection}
+                            <div class="txt-sm txt-hint m-t-5">
+                                <i class="ri-folder-2-line" />
+                                {log.data.meta.collection}
                             </div>
                         {/if}
                     </td>
 
-                    <td class="col-type-text col-field-url">
-                        <span class="txt-ellipsis" title={log.data?.url}>
-                            {log.data?.url || "N/A"}
-                        </span>
+                    <td class="col-type-text col-field-details">
+                        <div class="flex flex-column flex-gap-5">
+                            <!-- Main message -->
+                            <div class="txt-ellipsis" title={log.message}>
+                                {log.message}
+                            </div>
+
+                            <!-- Status badges -->
+                            <div class="flex flex-wrap flex-gap-5">
+                                {#if log.data?.status}
+                                    {@const statusClass = log.data.status >= 400 ? "label-danger" :
+                                                         log.data.status >= 300 ? "label-warning" : "label-success"}
+                                    <span class="label label-sm {statusClass}">
+                                        <i class="ri-signal-wifi-line" />
+                                        {log.data.status}
+                                    </span>
+                                {/if}
+
+                                {#if log.data?.execTime}
+                                    <span class="label label-sm">
+                                        <i class="ri-timer-line" />
+                                        {log.data.execTime}ms
+                                    </span>
+                                {/if}
+
+                                {#if log.data?.userIp}
+                                    <span class="label label-sm">
+                                        <i class="ri-global-line" />
+                                        {log.data.userIp}
+                                    </span>
+                                {/if}
+
+                                {#if log.data?.errorDetail}
+                                    <span class="label label-sm label-danger" title={log.data.errorDetail}>
+                                        <i class="ri-error-warning-line" />
+                                        Error
+                                    </span>
+                                {/if}
+                            </div>
+
+                            <!-- URL if available -->
+                            {#if log.data?.url}
+                                <div class="txt-sm txt-hint txt-ellipsis" title={log.data.url}>
+                                    <i class="ri-link" />
+                                    {log.data.url}
+                                </div>
+                            {/if}
+                        </div>
                     </td>
 
                     <td class="col-type-date col-field-created">
@@ -389,10 +510,25 @@
     .col-field-level {
         min-width: 100px;
     }
-    .col-field-message {
+    .col-field-user {
+        min-width: 200px;
+    }
+    .col-field-action {
+        min-width: 150px;
+    }
+    .col-field-details {
         min-width: 400px;
     }
-    .col-field-url {
-        min-width: 300px;
+    .txt-success {
+        color: var(--successColor);
+    }
+    .txt-info {
+        color: var(--infoColor);
+    }
+    .txt-warning {
+        color: var(--warningColor);
+    }
+    .txt-danger {
+        color: var(--dangerColor);
     }
 </style>

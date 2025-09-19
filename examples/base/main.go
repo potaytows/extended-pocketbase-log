@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/apis"
@@ -105,6 +108,205 @@ func main() {
 	// GitHub selfupdate
 	ghupdate.MustRegister(app, app.RootCmd, ghupdate.Config{})
 
+	// Helper function to send activity log to external API
+	sendActivityLog := func(action string, recordId string, collection string, requestInfo *core.RequestInfo, status int, errorMsg string) {
+		// Determine who performed the action
+		actor := "Guest"
+		if requestInfo != nil && requestInfo.Auth != nil {
+			actor = requestInfo.Auth.GetString("email")
+			if actor == "" {
+				actor = requestInfo.Auth.GetString("username")
+				if actor == "" {
+					actor = "User " + requestInfo.Auth.Id
+				}
+			}
+		}
+
+		// Prepare log data
+		logData := map[string]interface{}{
+			"logId":      fmt.Sprintf("%s_%s_%d", action, recordId, time.Now().Unix()),
+			"level":      "INFO",
+			"message":    fmt.Sprintf("%s %s on collection %s", actor, action, collection),
+			"dataMethod": action,
+			"dataUrl":    fmt.Sprintf("/api/collections/%s/records/%s", collection, recordId),
+			"dataStatus": status,
+			"dataType":   "CRUD_OPERATION",
+			"execTimeMs": 0,
+		}
+
+		// Add user information if available
+		if requestInfo != nil {
+			if requestInfo.Auth != nil {
+				logData["userId"] = requestInfo.Auth.Id
+				logData["dataAuth"] = requestInfo.Auth.GetString("email")
+
+				// Add detailed user info to meta field
+				meta := map[string]interface{}{
+					"userId":       requestInfo.Auth.Id,
+					"userEmail":    requestInfo.Auth.GetString("email"),
+					"username":     requestInfo.Auth.GetString("username"),
+					"userCollection": requestInfo.Auth.Collection().Name,
+					"recordId":     recordId,
+					"collection":   collection,
+					"action":       action,
+				}
+
+				// Add role if available
+				if role := requestInfo.Auth.GetString("role"); role != "" {
+					meta["userRole"] = role
+				}
+
+				logData["meta"] = meta
+			}
+
+			// Add request details
+			logData["userIp"] = requestInfo.Headers["X-Forwarded-For"]
+			if logData["userIp"] == nil || logData["userIp"] == "" {
+				logData["userIp"] = requestInfo.Headers["X-Real-IP"]
+			}
+			logData["userAgent"] = requestInfo.Headers["User-Agent"]
+		}
+
+		// Add error details if any
+		if errorMsg != "" {
+			logData["level"] = "ERROR"
+			logData["errorDetail"] = errorMsg
+		}
+
+		// Send to external API
+		go func() {
+			jsonData, err := json.Marshal(logData)
+			if err != nil {
+				log.Printf("Failed to marshal activity log: %v\n", err)
+				return
+			}
+
+			resp, err := http.Post(
+				"http://10.4.32.149:3020/api/v1/wcms/activity-logs",
+				"application/json",
+				bytes.NewBuffer(jsonData),
+			)
+			if err != nil {
+				log.Printf("Failed to send activity log: %v\n", err)
+				return
+			}
+			defer resp.Body.Close()
+
+			if resp.StatusCode != http.StatusCreated {
+				body, _ := io.ReadAll(resp.Body)
+				log.Printf("Activity log API returned status %d: %s\n", resp.StatusCode, body)
+			} else {
+				fmt.Printf("✓ Activity logged: %s on %s by user %v\n", action, collection, logData["userId"])
+			}
+		}()
+	}
+
+	// Hook for CREATE operations
+	app.OnRecordCreateRequest().Bind(&hook.Handler[*core.RecordRequestEvent]{
+		Func: func(e *core.RecordRequestEvent) error {
+			requestInfo, _ := e.RequestInfo()
+
+			// Execute the actual create operation
+			err := e.Next()
+
+			// Determine status and error
+			status := 201
+			errorMsg := ""
+			if err != nil {
+				status = 400
+				errorMsg = err.Error()
+			}
+
+			// Send activity log
+			sendActivityLog("CREATE", e.Record.Id, e.Collection.Name, requestInfo, status, errorMsg)
+
+			return err
+		},
+	})
+
+	// Hook for READ operations
+	// app.OnRecordViewRequest().Bind(&hook.Handler[*core.RecordRequestEvent]{
+	// 	Func: func(e *core.RecordRequestEvent) error {
+	// 		requestInfo, _ := e.RequestInfo()
+
+	// 		err := e.Next()
+
+	// 		status := 200
+	// 		errorMsg := ""
+	// 		if err != nil {
+	// 			status = 404
+	// 			errorMsg = err.Error()
+	// 		}
+
+	// 		sendActivityLog("READ", e.Record.Id, e.Collection.Name, requestInfo, status, errorMsg)
+
+	// 		return err
+	// 	},
+	// })
+
+	// Hook for UPDATE operations
+	app.OnRecordUpdateRequest().Bind(&hook.Handler[*core.RecordRequestEvent]{
+		Func: func(e *core.RecordRequestEvent) error {
+			requestInfo, _ := e.RequestInfo()
+
+			err := e.Next()
+
+			status := 200
+			errorMsg := ""
+			if err != nil {
+				status = 400
+				errorMsg = err.Error()
+			}
+
+			sendActivityLog("UPDATE", e.Record.Id, e.Collection.Name, requestInfo, status, errorMsg)
+
+			return err
+		},
+	})
+
+	// Hook for DELETE operations
+	app.OnRecordDeleteRequest().Bind(&hook.Handler[*core.RecordRequestEvent]{
+		Func: func(e *core.RecordRequestEvent) error {
+			requestInfo, _ := e.RequestInfo()
+			recordId := e.Record.Id
+			collectionName := e.Collection.Name
+
+			err := e.Next()
+
+			status := 204
+			errorMsg := ""
+			if err != nil {
+				status = 400
+				errorMsg = err.Error()
+			}
+
+			sendActivityLog("DELETE", recordId, collectionName, requestInfo, status, errorMsg)
+
+			return err
+		},
+	})
+
+	// // Hook for LIST operations
+	// app.OnRecordsListRequest().Bind(&hook.Handler[*core.RecordsListRequestEvent]{
+	// 	Func: func(e *core.RecordsListRequestEvent) error {
+	// 		requestInfo, _ := e.RequestInfo()
+
+	// 		err := e.Next()
+
+	// 		status := 200
+	// 		errorMsg := ""
+	// 		if err != nil {
+	// 			status = 400
+	// 			errorMsg = err.Error()
+	// 		}
+
+	// 		// For list operations, use collection name as identifier
+	// 		sendActivityLog("LIST", "multiple", e.Collection.Name, requestInfo, status, errorMsg)
+
+	// 		return err
+	// 	},
+	// })
+
 	// External logs proxy endpoint
 	app.OnServe().Bind(&hook.Handler[*core.ServeEvent]{
 		Func: func(e *core.ServeEvent) error {
@@ -121,13 +323,17 @@ func main() {
 				if pageSize == "" {
 					pageSize = "20"
 				}
-				if level == "" {
-					level = "DEBUG"
-				}
 
 				// Build external API URL
-				externalURL := fmt.Sprintf("http://10.4.32.149:3020/api/v1/wcms/activity-logs?page=%s&pageSize=%s&level=%s",
-					page, pageSize, level)
+				var externalURL string
+				if level == "" {
+					// Don't include level parameter when empty (means "All Levels")
+					externalURL = fmt.Sprintf("http://10.4.32.149:3020/api/v1/wcms/activity-logs?page=%s&pageSize=%s",
+						page, pageSize)
+				} else {
+					externalURL = fmt.Sprintf("http://10.4.32.149:3020/api/v1/wcms/activity-logs?page=%s&pageSize=%s&level=%s",
+						page, pageSize, level)
+				}
 
 				// Make request to external API
 				resp, err := http.Get(externalURL)

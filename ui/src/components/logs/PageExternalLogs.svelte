@@ -10,7 +10,7 @@
     import ExternalLogsList from "@/components/logs/ExternalLogsList.svelte";
     import LogViewPanel from "@/components/logs/LogViewPanel.svelte";
 
-    $pageTitle = "External API Logs";
+    $pageTitle = "External API Log";
 
     const LOG_QUERY_KEY = "logId";
 
@@ -19,9 +19,16 @@
     let logViewPanel;
     let refreshKey = 1;
     let filter = initialQueryParams.get("filter") || "";
-    let level = initialQueryParams.get("level") || "DEBUG";
+    // Explicitly default to empty string for "All Levels" if no query param
+    // Handle "null" string from URL params
+    let levelParam = initialQueryParams.get("level");
+    let level = (levelParam === "null" || levelParam === null) ? "" : levelParam;
+
+    // Log initial values for debugging
+    console.log("PageExternalLogs initial level:", level, "levelParam:", levelParam, "filter:", filter);
 
     const levelOptions = [
+        { value: "", label: "All Levels" },  // Add option for all levels
         { value: "DEBUG", label: "DEBUG" },
         { value: "INFO", label: "INFO" },
         { value: "WARN", label: "WARN" },
@@ -32,8 +39,14 @@
         logViewPanel.show(initialQueryParams.get(LOG_QUERY_KEY));
     }
 
-    $: if (typeof filter !== "undefined" || typeof level !== "undefined") {
+    // Only update query params when values actually change after initialization
+    let initialized = false;
+    $: if (initialized && (typeof filter !== "undefined" || typeof level !== "undefined")) {
         updateQueryParams();
+    }
+    // Mark as initialized after first tick
+    $: if (!initialized) {
+        setTimeout(() => { initialized = true; }, 0);
     }
 
     function refresh() {
@@ -43,7 +56,8 @@
     function updateQueryParams(extra = {}) {
         let queryParams = {};
         queryParams.filter = filter || null;
-        queryParams.level = level || null;
+        // Don't set level to null when it's empty string (All Levels)
+        queryParams.level = level === "" ? null : level;
         CommonHelper.replaceHashQueryParams(Object.assign(queryParams, extra));
     }
 </script>
@@ -64,7 +78,7 @@
                     <label for={uniqueId}>Level:</label>
                     <select id={uniqueId} bind:value={level}>
                         {#each levelOptions as option}
-                            <option value={option.value}>{option.label}</option>
+                            <option value={option.value} selected={option.value === level}>{option.label}</option>
                         {/each}
                     </select>
                 </Field>
@@ -77,13 +91,7 @@
             on:submit={(e) => (filter = e.detail)}
         />
 
-        <div class="block txt-sm txt-hint m-t-xs m-b-base">
-            <p>
-                <strong>External API Logs</strong> - Activity logs from the WCMS API.
-                <br>
-                <strong>Level:</strong> DEBUG (0), INFO (0), WARN (4), ERROR (8)
-            </p>
-        </div>
+
     </div>
 
     {#key refreshKey}
@@ -91,6 +99,7 @@
             bind:filter
             bind:level
             on:select={(e) => logViewPanel?.show(e?.detail)}
+            on:load={() => console.log("ExternalLogsList loaded with level:", level)}
         />
     {/key}
 </PageWrapper>
